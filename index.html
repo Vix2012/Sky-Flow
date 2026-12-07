@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sky Flow</title>
 <style>
-:root{--sea:#0e2a47;--land:#e9e4d4;--ink:#10243a;--gold:#f2a33a;--ok:#3fb68b;--bad:#e5484d;--panel:#fbf8ef}
+:root{--ink:#10243a;--panel:#fbf8ef;--gold:#f2a33a}
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--sea);color:var(--ink);display:flex;flex-wrap:wrap;gap:12px;padding:12px;justify-content:center}
-#map{background:#143a5e;border-radius:10px;max-width:100%;height:auto;touch-action:manipulation}
-#side{background:var(--panel);border-radius:10px;padding:14px;width:300px;max-width:100%}
+body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:#15222e;color:var(--ink);display:flex;flex-wrap:wrap;gap:12px;padding:12px;justify-content:center}
+#wrap{position:relative;max-width:100%}
+#map{border-radius:10px;max-width:100%;height:auto;display:block;touch-action:manipulation}
+#hud{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:12px;background:#f7f4ea;border-radius:8px;padding:6px 14px 6px 8px;box-shadow:0 2px 6px #0005}
+#pause{width:38px;height:38px;margin:0;padding:0;border-radius:8px;background:#2b7a3d;font-size:18px}
+#money{font-size:24px;font-weight:700;color:#3a3f45;font-variant-numeric:tabular-nums}
+#side{background:var(--panel);border-radius:10px;padding:14px;width:290px;max-width:100%}
 h1{margin:0 0 4px;font-size:22px}
-#money{font-size:26px;font-weight:700}
 .sub{color:#5a6b7d;font-size:13px}
 button{display:block;width:100%;margin:6px 0;padding:9px;border:0;border-radius:8px;background:var(--ink);color:#fff;font-size:14px;cursor:pointer}
 button:disabled{background:#b8c0c8;cursor:not-allowed}
@@ -20,129 +23,165 @@ button:focus-visible{outline:3px solid var(--gold)}
 </style>
 </head>
 <body>
-<canvas id="map" width="640" height="640" aria-label="Carte de France"></canvas>
+<div id="wrap">
+  <canvas id="map" width="640" height="640" aria-label="Carte de France"></canvas>
+  <div id="hud"><button id="pause" aria-label="Pause">⏸</button><div id="money">0</div></div>
+</div>
 <div id="side">
   <h1>Sky Flow</h1>
-  <div class="sub">Compagnie aérienne – France</div>
-  <div id="money">0 €</div>
   <div class="sub" id="stats"></div>
   <hr>
-  <div id="info">Clique sur une ville de la carte.</div>
+  <div id="info"></div>
   <div id="actions"></div>
   <div id="log"></div>
 </div>
 <script>
-// ---- Données : une ville principale par région ----
-const REG = [
- {n:"Île-de-France",c:"Paris",lon:2.35,lat:48.86,p:12.3},
- {n:"Hauts-de-France",c:"Lille",lon:3.06,lat:50.63,p:6.0},
- {n:"Normandie",c:"Rouen",lon:1.10,lat:49.44,p:3.3},
- {n:"Bretagne",c:"Rennes",lon:-1.68,lat:48.11,p:3.4},
- {n:"Pays de la Loire",c:"Nantes",lon:-1.55,lat:47.22,p:3.8},
- {n:"Centre-Val de Loire",c:"Tours",lon:0.69,lat:47.39,p:2.6},
- {n:"Grand Est",c:"Strasbourg",lon:7.75,lat:48.58,p:5.5},
- {n:"Bourgogne-Franche-Comté",c:"Dijon",lon:5.04,lat:47.32,p:2.8},
- {n:"Nouvelle-Aquitaine",c:"Bordeaux",lon:-0.58,lat:44.84,p:6.1},
- {n:"Occitanie",c:"Toulouse",lon:1.44,lat:43.60,p:6.0},
- {n:"Auvergne-Rhône-Alpes",c:"Lyon",lon:4.83,lat:45.76,p:8.1},
- {n:"Provence-Alpes-Côte d'Azur",c:"Marseille",lon:5.37,lat:43.30,p:5.1},
- {n:"Corse",c:"Ajaccio",lon:8.74,lat:41.93,p:0.35}
-];
-const FR=[[2.4,51.05],[4.2,50.0],[5.8,49.5],[8.2,48.9],[7.6,47.6],[6.1,46.3],[7.0,45.9],[6.9,44.4],[7.5,43.8],[5.0,43.3],[3.1,43.1],[3.0,42.5],[1.7,42.5],[-1.8,43.4],[-1.2,44.6],[-1.1,46.2],[-2.3,47.2],[-4.7,47.9],[-4.8,48.4],[-3.0,48.8],[-1.6,48.7],[-1.3,49.7],[0.1,49.5],[1.6,50.2]];
-const CO=[[8.6,42.9],[9.4,43.0],[9.5,42.0],[9.2,41.4],[8.8,41.6],[8.6,42.3]];
-const S=58, X=lon=>(lon+5)*0.69*S+20, Y=lat=>(51.5-lat)*S+20;
-const km=(a,b)=>{const dx=(a.lon-b.lon)*74,dy=(a.lat-b.lat)*111;return Math.hypot(dx,dy)};
+// ---- Projection ----
+const W=640,S=58,X=lon=>(lon+5)*0.69*S+20,Y=lat=>(51.5-lat)*S+20;
+// ---- Frontières : segments partagés entre régions (lon,lat) ----
+const J1=[1.75,49.25],J2=[3.25,49.1],J3=[3.45,48.3],J4=[1.5,48.65],J5=[3.15,48.2],J6=[0.55,48.3],J7=[0.05,47.1],J8=[2.3,46.35],J9=[3.05,46.75],J10=[2,44.95],JO=[-0.2,42.9],JP=[4.7,44.25],JI=[6.7,45.1],JS=[5.95,46.35],JB2=[7.05,47.5],JG=[4.15,49.98],JM=[-1.2,48.5],JB=[-2.4,47.4],JN=[-1.25,46.32];
+const rv=a=>a.slice().reverse(), cat=(...a)=>[].concat(...a);
+const hn=[J1,[1.7,49.7],[1.37,50.06]], hi=[J1,[2.2,49.2],[2.9,49.15],J2], hg=[J2,[3.6,49.4],[3.8,49.8],JG];
+const ig=[J2,[3.55,48.7],J3], ib=[J3,J5], ic=[J5,[2.4,48.15],[1.9,48.2],J4], ni=[J4,[1.5,49],J1];
+const nc=[J4,[1,48.65],J6], np=[J6,[0,48.4],[-0.5,48.5],JM], nb=[JM,[-1.5,48.64]], pc=[J6,[0.85,47.9],[0.3,47.55],J7];
+const pb=[JM,[-1.15,47.95],[-1.5,47.7],[-1.9,47.5],JB], pn=[J7,[-0.4,46.9],[-0.5,46.55],[-0.9,46.4],JN];
+const cn=[J7,[0.7,46.8],[1.2,46.4],[1.7,46.4],J8], ca=[J8,[2.6,46.5],J9], cb=[J9,[2.8,47.3],[2.8,47.8],[3.1,48.1],J5];
+const na=[J10,[2.2,45.4],[2.4,45.8],[2.2,46],J8], no=[JO,[0,43.4],[0.2,44],[0.7,44.3],[1.1,44.6],[1.5,44.8],J10];
+const oa=[J10,[2.5,44.8],[2.9,44.65],[3.4,44.7],[3.9,44.55],[4.3,44.4],JP], op=[JP,[4.75,44],[4.65,43.75],[4.45,43.4]];
+const ap=[JI,[6.25,44.95],[5.9,44.8],[5.6,44.5],[5.15,44.35],[4.85,44.3],JP];
+const ab=[J9,[3.4,46.55],[3.8,46.45],[4.2,46.15],[4.6,46.25],[5,46.35],[5.5,46.45],[5.75,46.3],JS];
+const bg=[JB2,[6.9,47.85],[6.4,47.95],[5.9,47.85],[5.4,47.75],[5,47.95],[4.5,47.95],[4,48.1],J3], bs=[JS,[6.15,46.6],[6.4,46.95],[6.9,47.3],JB2];
+const hco=[[1.37,50.06],[1.6,50.2],[1.6,50.75],[1.95,50.95],[2.55,51.08],[3.1,50.78],[3.55,50.5],[4,50.35],JG];
+const nco=[[1.37,50.06],[0.5,49.75],[0.1,49.5],[-0.2,49.3],[-1,49.4],[-1.3,49.7],[-1.95,49.7],[-1.85,49.2],[-1.5,48.64]];
+const bco=[[-1.5,48.64],[-2,48.65],[-3,48.85],[-3.5,48.8],[-4.4,48.7],[-4.8,48.4],[-4.7,48],[-4.3,47.8],[-3.2,47.5],JB];
+const pco=[JB,[-2.2,47.25],[-2.1,47],[-2.2,46.9],[-1.9,46.7],[-1.8,46.4],JN];
+const nac=[JN,[-1.15,46.15],[-1.1,45.8],[-1.2,45.5],[-1.25,44.7],[-1.3,44],[-1.45,43.55],[-1.78,43.38],[-1.35,43.1],[-0.7,42.95],JO];
+const occ=[[4.45,43.4],[3.9,43.5],[3.3,43.2],[3.05,42.75],[3.05,42.45],[2.4,42.35],[1.7,42.5],[1.4,42.7],[0.7,42.8],[0.2,42.75],JO];
+const pac=[[4.45,43.4],[5.35,43.3],[6,43.1],[6.7,43.15],[7.1,43.55],[7.5,43.78],[7.35,44.1],[6.95,44.3],[6.85,44.45],[6.9,44.6],[6.7,44.85],JI];
+const alp=[JI,[7,45.4],[6.95,45.7],[6.9,46],[6.8,46.4],[6.3,46.3],JS];
+const gec=[JG,[4.8,50.15],[4.85,49.95],[5.4,49.55],[5.8,49.55],[6.15,49.5],[6.4,49.45],[6.55,49.2],[6.9,49.2],[7.05,49.15],[7.6,49.05],[8.2,48.97],[8,48.65],[7.8,48.2],[7.6,47.6],[7.35,47.45],JB2];
+const POLY=[cat(hi,ig,ib,ic,ni), cat(hco,rv(hg),rv(hi),hn), cat(nco,rv(nb),rv(np),rv(nc),ni,rv(hn)), cat(bco,rv(pb),nb),
+ cat(pco,rv(pn),rv(pc),np,pb), cat(nc,pc,cn,ca,cb,ic), cat(gec,bg,rv(ig),hg), cat(ab,bs,bg,ib,rv(cb)),
+ cat(nac,no,na,rv(cn),pn), cat(no,oa,op,occ), cat(na,ca,ab,rv(alp),ap,rv(oa)), cat(op,pac,ap),
+ [[8.6,42.95],[9.3,43],[9.45,43],[9.5,42.5],[9.55,41.9],[9.4,41.7],[9.2,41.4],[8.75,41.6],[8.6,42],[8.55,42.3],[8.7,42.6]]];
+const EUR=[[7.5,43.78],[8,43.85],[8.9,44.4],[9.8,44.1],[10.3,43.8],[10.3,52],[4.5,52],[3.4,51.4],[2.55,51.08],[4.15,49.98],[6,47],[7,45]];
+const ESP=[[-5.5,43.4],[-1.78,43.38],[-0.2,42.9],[3.05,42.45],[3.2,42.3],[2.2,41.4],[1,41],[0,40.4],[-5.5,40.4]];
+const UK=[[-5.7,50.1],[-5,50.05],[-3.5,50.2],[-1.5,50.7],[0.3,50.75],[1.4,51.15],[1.4,52],[-5.7,52]];
+const path=pts=>{const p=new Path2D();pts.forEach((q,i)=>p[i?"lineTo":"moveTo"](X(q[0]),Y(q[1])));p.closePath();return p};
+const PATHS=POLY.map(path), BG=[EUR,ESP,UK].map(path);
 
-// ---- État du jeu ----
-let money=12000, sel=[], routes=[], t=0;
-REG.forEach((r,i)=>{r.i=i;r.owned=i===0;r.cap=200;r.level=1;r.q={};r.price=Math.round(r.p*1500)});
+// ---- Régions et villes (nom, lon, lat, habitants en milliers) ----
+const REG=[["Île-de-France",2.5,48.65,12.3],["Hauts-de-France",2.9,50,6],["Normandie",0,49,3.3],["Bretagne",-3,48.1,3.4],["Pays de la Loire",-0.8,47.4,3.8],["Centre-Val de Loire",1.7,47.5,2.6],["Grand Est",5.5,48.7,5.5],["Bourgogne-Franche-Comté",5,47.1,2.8],["Nouvelle-Aquitaine",0.2,45.2,6.1],["Occitanie",2,43.8,6],["Auvergne-Rhône-Alpes",4.9,45.4,8.1],["Provence-Alpes-Côte d'Azur",6.2,43.9,5.1],["Corse",9.1,42.1,0.35]]
+ .map((r,i)=>({i,n:r[0],lx:r[1],ly:r[2],p:r[3],price:Math.round(r[3]*1500),owned:i===0,at:0}));
+const CT=[[0,"Paris",2.35,48.86,2100],[0,"Versailles",2.13,48.8,85],[0,"Meaux",2.88,48.96,55],
+[1,"Lille",3.06,50.63,235],[1,"Amiens",2.3,49.89,135],[1,"Dunkerque",2.38,51.03,85],[1,"Valenciennes",3.52,50.36,43],
+[2,"Rouen",1.1,49.44,110],[2,"Caen",-0.37,49.18,105],[2,"Le Havre",0.11,49.49,170],[2,"Cherbourg",-1.62,49.63,80],
+[3,"Rennes",-1.68,48.11,220],[3,"Brest",-4.49,48.39,140],[3,"Vannes",-2.76,47.66,53],
+[4,"Nantes",-1.55,47.22,320],[4,"Angers",-0.55,47.47,155],[4,"Le Mans",0.2,48,145],[4,"La Roche-sur-Yon",-1.43,46.67,55],
+[5,"Tours",0.69,47.39,138],[5,"Orléans",1.9,47.9,117],[5,"Bourges",2.4,47.08,65],
+[6,"Strasbourg",7.75,48.58,285],[6,"Metz",6.18,49.12,120],[6,"Reims",4.03,49.26,180],[6,"Mulhouse",7.34,47.75,110],
+[7,"Dijon",5.04,47.32,160],[7,"Besançon",6.02,47.24,118],[7,"Auxerre",3.57,47.8,35],
+[8,"Bordeaux",-0.58,44.84,260],[8,"Limoges",1.26,45.83,130],[8,"Poitiers",0.34,46.58,90],[8,"Pau",-0.37,43.3,77],
+[9,"Toulouse",1.44,43.6,490],[9,"Montpellier",3.88,43.61,295],[9,"Nîmes",4.36,43.84,150],[9,"Perpignan",2.9,42.7,120],
+[10,"Lyon",4.83,45.76,520],[10,"Grenoble",5.72,45.19,160],[10,"Clermont-Ferrand",3.08,45.78,150],[10,"Annecy",6.12,45.9,130],
+[11,"Marseille",5.37,43.3,870],[11,"Nice",7.27,43.7,340],[11,"Toulon",5.93,43.12,180],[11,"Avignon",4.81,43.95,90],
+[12,"Ajaccio",8.74,41.93,70],[12,"Bastia",9.45,42.7,45]];
+const cnt={};
+const C=CT.map((c,i)=>{const k=cnt[c[0]]=(cnt[c[0]]+1)||0;return{i,reg:c[0],n:c[1],lon:c[2],lat:c[3],p:c[4],k,q:{},cap:Math.round(100+c[4]*0.15),level:1}});
+
+// ---- État ----
+let money=12000,t=0,paused=false,routes=[],sel=[],selReg=null;
 const $=id=>document.getElementById(id);
-const owned=()=>REG.filter(r=>r.owned);
+const vis=c=>REG[c.reg].owned&&t-REG[c.reg].at>=c.k*45;
+const qTot=c=>Object.values(c.q).reduce((s,v)=>s+v,0);
+const km=(a,b)=>Math.hypot((a.lon-b.lon)*74,(a.lat-b.lat)*111);
 const findRoute=(a,b)=>routes.find(r=>(r.a===a&&r.b===b)||(r.a===b&&r.b===a));
-const qTot=r=>Object.values(r.q).reduce((s,v)=>s+v,0);
-function log(m){$("log").textContent=m}
-
-// Prochaine escale par plus court chemin (BFS)
+const log=m=>$("log").textContent=m;
 function nextHop(from,to){
-  const prev={};prev[from]=null;const f=[from];
+  const prev={[from]:null},f=[from];
   while(f.length){const c=f.shift();if(c===to)break;
     for(const r of routes){const o=r.a===c?r.b:r.b===c?r.a:null;if(o!==null&&!(o in prev)){prev[o]=c;f.push(o)}}}
   if(!(to in prev))return null;
   let c=to;while(prev[c]!==from)c=prev[c];return c;
 }
-
-// ---- Une seconde de jeu ----
 function tick(){
-  t++;const own=owned();const totP=own.reduce((s,r)=>s+r.p,0);
-  for(const r of own){ // apparition des passagers
-    for(const d of own){if(d===r)continue;
-      r.q[d.i]=(r.q[d.i]||0)+r.p*0.8*d.p/(totP-r.p||1)}
-    const tot=qTot(r);
-    if(tot>r.cap){const k=r.cap/tot;let lost=tot-r.cap;
-      for(const d in r.q)r.q[d]*=k;money-=lost*2;} // saturation = amende
+  if(paused)return;t++;
+  const V=C.filter(vis),totP=V.reduce((s,c)=>s+c.p,0);
+  for(const c of V){
+    for(const d of V){if(d!==c)c.q[d.i]=(c.q[d.i]||0)+c.p*0.005*d.p/(totP-c.p||1)}
+    const tot=qTot(c);
+    if(tot>c.cap){const k=c.cap/tot;money-=(tot-c.cap)*2;for(const d in c.q)c.q[d]*=k}
   }
-  for(const rt of routes)for(const [from,to] of [[rt.a,rt.b],[rt.b,rt.a]]){
-    let room=rt.planes*4;const A=REG[from],B=REG[to];
+  for(const rt of routes)for(const [f,to] of [[rt.a,rt.b],[rt.b,rt.a]]){
+    let room=rt.planes*4;const A=C[f],B=C[to];
     for(const d of Object.keys(A.q)){if(room<=0)break;
-      if(nextHop(from,+d)!==to)continue;
+      if(nextHop(f,+d)!==to)continue;
       const n=Math.min(A.q[d],room);if(n<=0)continue;
       A.q[d]-=n;room-=n;money+=n*(2+rt.km*0.03);
-      if(+d!==to)B.q[d]=(B.q[d]||0)+n;}
-  }
+      if(+d!==to)B.q[d]=(B.q[d]||0)+n}}
   render();
 }
-
 // ---- Dessin ----
 const cv=$("map"),g=cv.getContext("2d");
-function poly(pts){g.beginPath();pts.forEach((p,i)=>g[i?"lineTo":"moveTo"](X(p[0]),Y(p[1])));g.closePath();g.fill();g.stroke()}
+function loadColor(c){const r=qTot(c)/c.cap;return r<0.25?"#1d7a1d":r<0.5?"#6fb83a":r<0.8?"#e3d12b":"#e5484d"}
 function draw(){
-  g.clearRect(0,0,640,640);
-  g.fillStyle="#e9e4d4";g.strokeStyle="#b9b29a";g.lineWidth=2;poly(FR);poly(CO);
+  g.fillStyle="#1f4a66";g.fillRect(0,0,W,W);
+  g.fillStyle="#2a3338";BG.forEach(p=>g.fill(p));
+  REG.forEach((r,i)=>{
+    g.fillStyle=r.owned?"#f6f3e8":"#f2c94c";g.fill(PATHS[i]);
+    g.strokeStyle=selReg===i?"#f2a33a":"#6d8fb3";g.lineWidth=selReg===i?3:1.5;g.lineJoin="round";g.stroke(PATHS[i]);
+  });
+  g.textAlign="center";g.font="bold 11px system-ui";g.fillStyle="#2b2b2b";
+  for(const r of REG){if(r.owned)continue;
+    const L=(r.n.length>10?r.n.replace(/[- ]/,m=>m==="-"?"-\n":"\n"):r.n).split("\n");
+    L.forEach((s,k)=>g.fillText(s,X(r.lx),Y(r.ly)+(k-(L.length-1)/2)*13))}
   const now=performance.now()/1000;
-  for(const r of routes){const A=REG[r.a],B=REG[r.b];
-    g.strokeStyle="#f2a33a";g.lineWidth=1+r.planes;g.beginPath();
-    g.moveTo(X(A.lon),Y(A.lat));g.lineTo(X(B.lon),Y(B.lat));g.stroke();
-    for(let k=0;k<r.planes;k++){const f=((now*0.15+k/r.planes)%1);
-      const x=X(A.lon)+(X(B.lon)-X(A.lon))*f,y=Y(A.lat)+(Y(B.lat)-Y(A.lat))*f;
-      g.fillStyle="#10243a";g.beginPath();g.arc(x,y,4,0,7);g.fill()}}
-  for(const r of REG){const x=X(r.lon),y=Y(r.lat),rad=6+r.p;
-    g.beginPath();g.arc(x,y,rad,0,7);
-    g.fillStyle=r.owned?(qTot(r)>r.cap*0.8?"#e5484d":"#3fb68b"):"#8d97a3";g.fill();
-    g.lineWidth=sel.includes(r.i)?4:2;g.strokeStyle=sel.includes(r.i)?"#f2a33a":"#10243a";g.stroke();
-    g.fillStyle="#10243a";g.font="12px system-ui";g.textAlign="center";g.fillText(r.c,x,y-rad-5);
-    if(r.owned)g.fillText(Math.round(qTot(r))+"/"+r.cap,x,y+rad+14)}
+  g.setLineDash([2,4]);g.lineWidth=1;g.strokeStyle="#1b2b3a";
+  for(const r of routes){const A=C[r.a],B=C[r.b];g.beginPath();g.moveTo(X(A.lon),Y(A.lat));g.lineTo(X(B.lon),Y(B.lat));g.stroke()}
+  g.setLineDash([]);
+  for(const r of routes){const A=C[r.a],B=C[r.b];
+    for(let k=0;k<r.planes;k++){const f=(now*0.12+k/r.planes)%1,
+      x=X(A.lon)+(X(B.lon)-X(A.lon))*f,y=Y(A.lat)+(Y(B.lat)-Y(A.lat))*f;
+      g.fillStyle="#fff";g.strokeStyle="#1b2b3a";g.lineWidth=1.5;g.beginPath();g.arc(x,y,3.5,0,7);g.fill();g.stroke()}}
+  g.font="bold 10px system-ui";g.lineJoin="round";
+  for(const c of C){if(!vis(c))continue;const x=X(c.lon),y=Y(c.lat),rad=4+Math.sqrt(c.p)/10;
+    g.beginPath();g.arc(x,y,rad,0,7);g.fillStyle=loadColor(c);g.fill();
+    g.lineWidth=sel.includes(c.i)?3:1;g.strokeStyle=sel.includes(c.i)?"#f2a33a":"#fff";g.stroke();
+    g.lineWidth=3;g.strokeStyle="#fffc";g.strokeText(c.n,x,y-rad-4);g.fillStyle="#1d5a1d";g.fillText(c.n,x,y-rad-4)}
   requestAnimationFrame(draw);
 }
-
 // ---- Interface ----
 function btn(txt,fn,dis){const b=document.createElement("button");b.textContent=txt;b.disabled=!!dis;b.onclick=()=>{fn();render()};$("actions").appendChild(b)}
+const fmt=n=>Math.round(n).toLocaleString("fr-FR");
 function render(){
-  $("money").textContent=Math.round(money).toLocaleString("fr-FR")+" €";
-  $("stats").textContent=owned().length+"/"+REG.length+" régions · "+routes.length+" routes";
-  $("actions").innerHTML="";
-  if(!sel.length){$("info").textContent="Clique sur une ville de la carte.";return}
-  const a=REG[sel[0]];
+  $("money").textContent=fmt(money);
+  $("stats").textContent=REG.filter(r=>r.owned).length+"/"+REG.length+" régions · "+C.filter(vis).length+" villes · "+routes.length+" routes";
+  $("actions").innerHTML="";$("info").innerHTML="Clique sur une région jaune pour l'acheter, ou sur une ville pour la gérer.";
+  if(selReg!==null){const r=REG[selReg];
+    $("info").innerHTML="<b>"+r.n+"</b><br>"+r.p+" M d'habitants";
+    if(!r.owned)btn("Acheter la région ("+fmt(r.price)+")",()=>{money-=r.price;r.owned=true;r.at=t;log(r.n+" achetée !")},money<r.price);
+    return}
+  if(!sel.length)return;
+  const a=C[sel[0]];
   if(sel.length===1){
-    $("info").innerHTML="<b>"+a.n+"</b><br>"+a.c+" · "+a.p+" M d'habitants";
-    if(!a.owned)btn("Acheter la région ("+a.price.toLocaleString("fr-FR")+" €)",()=>{money-=a.price;a.owned=true;log(a.n+" achetée !")},money<a.price);
-    else{const c=2000*a.level;btn("Agrandir l'aéroport (+100) – "+c+" €",()=>{money-=c;a.cap+=100;a.level++},money<c)}
-    $("info").innerHTML+="<br><span class='sub'>Clique une 2e ville pour créer une route.</span>";
+    $("info").innerHTML="<b>"+a.n+"</b><br>"+fmt(a.p*1000)+" habitants<br>Passagers en attente : "+Math.round(qTot(a))+" / "+a.cap+"<br><span class='sub'>Clique une 2e ville pour créer une route.</span>";
+    const c=2000*a.level;btn("Agrandir l'aéroport (+100) – "+fmt(c),()=>{money-=c;a.cap+=100;a.level++},money<c);
   }else{
-    const b=REG[sel[1]],d=Math.round(km(a,b)),rt=findRoute(a.i,b.i);
-    $("info").innerHTML="<b>"+a.c+" ↔ "+b.c+"</b><br>"+d+" km";
-    if(!a.owned||!b.owned){$("info").innerHTML+="<br><span class='sub'>Achète d'abord les deux régions.</span>";return}
-    if(!rt){const c=d*8;btn("Ouvrir la route ("+c+" €, 1 avion)",()=>{money-=c;routes.push({a:a.i,b:b.i,km:d,planes:1})},money<c)}
-    else btn("Ajouter un avion (1 500 €) – "+rt.planes+" actuellement",()=>{money-=1500;rt.planes++},money<1500);
+    const b=C[sel[1]],d=Math.round(km(a,b)),rt=findRoute(a.i,b.i);
+    $("info").innerHTML="<b>"+a.n+" ↔ "+b.n+"</b><br>"+d+" km";
+    if(!rt){const c=d*8;btn("Ouvrir la route ("+fmt(c)+", 1 avion)",()=>{money-=c;routes.push({a:a.i,b:b.i,km:d,planes:1})},money<c)}
+    else btn("Ajouter un avion (1 500) – "+rt.planes+" actuellement",()=>{money-=1500;rt.planes++},money<1500);
   }
 }
 cv.addEventListener("click",e=>{
-  const r=cv.getBoundingClientRect(),mx=(e.clientX-r.left)*640/r.width,my=(e.clientY-r.top)*640/r.height;
-  let best=null,bd=28;
-  for(const c of REG){const d=Math.hypot(mx-X(c.lon),my-Y(c.lat));if(d<bd){bd=d;best=c}}
-  if(!best){sel=[];render();return}
-  if(sel.length===1&&sel[0]!==best.i)sel.push(best.i);else sel=[best.i];
+  const r=cv.getBoundingClientRect(),mx=(e.clientX-r.left)*W/r.width,my=(e.clientY-r.top)*W/r.height;
+  let best=null,bd=14;
+  for(const c of C){if(!vis(c))continue;const d=Math.hypot(mx-X(c.lon),my-Y(c.lat));if(d<bd){bd=d;best=c}}
+  if(best){selReg=null;sel=(sel.length===1&&sel[0]!==best.i)?[sel[0],best.i]:[best.i]}
+  else{sel=[];selReg=null;PATHS.forEach((p,i)=>{if(g.isPointInPath(p,mx,my))selReg=i})}
   render();
 });
+$("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"▶":"⏸"};
 setInterval(tick,1000);render();draw();
 </script>
 </body>
